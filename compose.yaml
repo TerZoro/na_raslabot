@@ -3,14 +3,15 @@ services:
     build: .
     image: docker-na-raslabot:multistage
     container_name: na-raslabot
-    env_file: .env
     environment:
-      TG_BOT_TOKEN: ${TG_BOT_TOKEN}
-      BOT_USERNAME: ${BOT_USERNAME}
+      TG_BOT_TOKEN: ${TG_BOT_TOKEN:?Set TG_BOT_TOKEN in .env}
+      BOT_USERNAME: ${BOT_USERNAME:?Set BOT_USERNAME in .env}
       STORAGE_PATH: /data/storage.db
     volumes:
       - na_raslabot_data:/data
-    restart: on-failure
+    restart: unless-stopped
+    logging:
+      driver: local
 
 volumes:
   na_raslabot_data:

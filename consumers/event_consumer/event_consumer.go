@@ -39,8 +39,8 @@ func (c Consumer) Start(ctx context.Context) error {
 		}
 		gotEvents, err := fetchWithRetry(ctx, c.fetcher, c.bathSize, trials)
 		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return err
+			if ctx.Err() != nil {
+				return ctx.Err()
 			}
 
 			log.Printf("consumer: fetch failed after retries: %v", err)
@@ -81,8 +81,6 @@ func (c *Consumer) handleEvents(ctx context.Context, batch []events.Event) error
 			if ctx.Err() != nil {
 				return
 			}
-
-			log.Printf("got new event: %s", ev.Text)
 
 			if err := processWithRetry(ctx, c.processor, ev, trials); err != nil {
 				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

@@ -1,37 +1,32 @@
 # syntax=docker/dockerfile:1
-FROM golang:1.23-alpine AS build-stage
+FROM golang:1.26-alpine3.23 AS build-stage
 
 WORKDIR /app
+ENV CGO_ENABLED=1
 
-RUN apk add --no-cache build-base sqlite-dev
+RUN apk add --no-cache build-base
 
 COPY go.mod go.sum ./
 RUN go mod download
 
-COPY . . 
-
-RUN CGO_ENABLED=1 GOOS=linux go build -o /docker-na-raslabot
-
-
+COPY . .
 
 FROM build-stage AS run-test-stage
-RUN apk add --no-cache build-base sqlite-dev
-RUN go test -v ./...
+RUN go vet ./... && go test -v ./...
 
+FROM build-stage AS build-binary
+RUN go build -trimpath -o /docker-na-raslabot .
 
-
-FROM alpine:latest AS build-release-stage
+FROM alpine:3.23 AS build-release-stage
 
 WORKDIR /app
 
-RUN apk add --no-cache ca-certificates sqlite-libs
+RUN apk add --no-cache ca-certificates tzdata
 RUN addgroup -S nonroot && adduser -S nonroot -G nonroot
 RUN mkdir -p /data \
-    && chown -R nonroot:nonroot /data \
-    && touch /data/storage.db \
-    && chown nonroot:nonroot /data/storage.db
+    && chown nonroot:nonroot /data
 
-COPY --from=build-stage --chown=nonroot:nonroot /docker-na-raslabot ./docker-na-raslabot
+COPY --from=build-binary /docker-na-raslabot ./docker-na-raslabot
 
 USER nonroot
 

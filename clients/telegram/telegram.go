@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"narasla_bot/lib/e"
@@ -10,6 +11,8 @@ import (
 	"net/url"
 	"path"
 	"strconv"
+	"strings"
+	"time"
 )
 
 type Client struct {
@@ -27,7 +30,7 @@ func New(host string, token string) *Client {
 	return &Client{
 		host:     host,
 		basePath: newBasePath(token),
-		client:   http.Client{},
+		client:   http.Client{Timeout: 35 * time.Second},
 	}
 }
 
@@ -39,6 +42,7 @@ func (c *Client) Updates(ctx context.Context, offset int, limit int) ([]Update, 
 	q := url.Values{}
 	q.Add("offset", strconv.Itoa(offset))
 	q.Add("limit", strconv.Itoa(limit))
+	q.Add("timeout", "25")
 
 	data, err := c.doRequest(ctx, getUpdatesMethod, q)
 	if err != nil {
@@ -82,8 +86,8 @@ func (c *Client) SendMessage(ctx context.Context, chatID int64, text string) err
 
 // export function should be at the top of non export functions
 
-func (c *Client) doRequest(ctx context.Context, method string, query url.Values) (data []byte, err error) {
-	defer func() { err = e.Wrap("updates doRequest fail", err) }()
+func (c *Client) doRequest(ctx context.Context, method string, form url.Values) (data []byte, err error) {
+	defer func() { err = e.Wrap(method+" request failed", err) }()
 
 	u := url.URL{
 		Scheme: "https",
@@ -91,15 +95,20 @@ func (c *Client) doRequest(ctx context.Context, method string, query url.Values)
 		Path:   path.Join(c.basePath, method),
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
 
-	req.URL.RawQuery = query.Encode()
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	resp, err := c.client.Do(req)
 	if err != nil {
+		// The request URL includes the bot token.
+		var requestErr *url.Error
+		if errors.As(err, &requestErr) {
+			return nil, requestErr.Err
+		}
 		return nil, err
 	}
 

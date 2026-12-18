@@ -14,6 +14,8 @@ dist/
 *.out
 
 # db
+/storage.db
+/storage.db-*
 data/sqlite/storage.db
 data/**/*.db
 

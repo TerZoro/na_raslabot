@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"narasla_bot/clients/telegram"
 	"narasla_bot/lib/e"
 	"narasla_bot/storage"
@@ -62,9 +61,6 @@ func (p *Processor) doCmd(ctx context.Context, text string, m Meta) error {
 	if !ok {
 		return nil
 	}
-
-	log.Printf("Chat Type: %s", m.Chat.Type)
-	log.Printf("Commands: got new message '{\n%s\n}' from '%s'", text, m.Username)
 
 	return p.middleHandler(ctx, cmd, arg, m)
 }

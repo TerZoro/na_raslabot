@@ -2,3 +2,8 @@
 .env
 *.env*
 .git/
+.github/
+bin/
+secrets/
+**/*.db
+**/*.db-*

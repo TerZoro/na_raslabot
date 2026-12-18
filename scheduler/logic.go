@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math/rand"
 	"narasla_bot/storage"
 	"strings"
@@ -19,6 +20,10 @@ func (s *Scheduler) step(ctx context.Context) error {
 	now := time.Now().UTC()
 
 	for _, u := range users {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
 		ok, err := s.shouldSendNow(u, now)
 		if err != nil {
 			return err
@@ -27,10 +32,8 @@ func (s *Scheduler) step(ctx context.Context) error {
 			continue
 		}
 
-		if err := s.sendOne(ctx, u, now); err != nil {
-			if !errors.Is(err, storage.ErrNoSavedPages) {
-				return fmt.Errorf("scheduler: sendOne failed owner=%d: %w", u.OwnerID, err)
-			}
+		if err := s.sendOne(ctx, u, now); err != nil && !errors.Is(err, storage.ErrNoSavedPages) {
+			log.Printf("scheduler: sendOne failed owner=%d: %v", u.OwnerID, err)
 		}
 	}
 
@@ -72,16 +75,13 @@ func (s *Scheduler) sendOne(ctx context.Context, u storage.User, now time.Time) 
 	// hardcoded: u.ChatID if you want scheduler to send only in private.
 	// rn, it will send to the last chatID whether it is Group of Private.
 	if err := s.tg.SendMessage(ctx, page.ChatID, page.URL); err != nil {
-		if isGroupInaccessible(err) {
-			msg := "The Group is no longer accessible. Here is your page:\n" + page.URL
-			if err := s.tg.SendMessage(ctx, u.ChatID, msg); err != nil {
-				return fmt.Errorf("failed fallback to send: %w", err)
-			}
-		} else {
+		if page.ChatID == u.ChatID || !isGroupInaccessible(err) {
 			return err
 		}
-
-		return err
+		msg := "The Group is no longer accessible. Here is your page:\n" + page.URL
+		if err := s.tg.SendMessage(ctx, u.ChatID, msg); err != nil {
+			return fmt.Errorf("failed fallback to send: %w", err)
+		}
 	}
 
 	if err := s.st.Remove(ctx, page); err != nil {

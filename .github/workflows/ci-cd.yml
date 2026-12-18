@@ -1,0 +1,84 @@
+name: Bot CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Vet and test
+        run: docker build --target run-test-stage .
+      - name: Build and smoke-test the runtime image
+        run: |
+          docker build --tag narasla-bot:ci .
+          container=$(docker run --detach --network none --mount type=volume,destination=/data \
+            --env TG_BOT_TOKEN=123:ci --env BOT_USERNAME=ci_bot \
+            --env STORAGE_PATH=/data/storage.db narasla-bot:ci)
+          trap 'docker rm -fv "$container" >/dev/null' EXIT
+
+          for attempt in {1..15}; do
+            logs=$(docker logs "$container" 2>&1)
+            if [[ "$logs" == *"Server is running"* ]]; then
+              docker exec "$container" test -s /data/storage.db
+              docker exec "$container" test -r /usr/share/zoneinfo/Asia/Almaty
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs "$container"
+          exit 1
+
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.VPS_HOST != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    steps:
+      - name: Deploy over SSH
+        env:
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER }}
+          VPS_PORT: ${{ vars.VPS_PORT || '22' }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          : "${VPS_USER:?Set the VPS_USER repository variable}"
+          : "${VPS_SSH_KEY:?Set the VPS_SSH_KEY production secret}"
+          : "${VPS_KNOWN_HOSTS:?Set the VPS_KNOWN_HOSTS production secret}"
+
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+
+          ssh -T -p "$VPS_PORT" -l "$VPS_USER" -i "$ssh_dir/key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" -- "$VPS_HOST" bash -se -- "$GITHUB_SHA" <<'REMOTE'
+          cd "$HOME/narasla_bot"
+          git fetch --no-tags origin refs/heads/main
+          if [ "$(git rev-parse FETCH_HEAD)" != "$1" ]; then
+            echo "This run has been superseded by a newer main commit."
+            exit 0
+          fi
+
+          git checkout --detach "$1"
+          docker compose config --quiet
+          docker compose up --build --wait --wait-timeout 60
+          REMOTE

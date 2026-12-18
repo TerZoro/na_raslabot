@@ -4,10 +4,10 @@
 
 A simple “save now, read later” Telegram bot.
 
-Send a link — it saves it to your personal list. Later you can get a random saved page, list everything, or delete items.
+Send the bot an Instagram, YouTube, or other web link in a private chat to save it to your list. Later you can get a random link, see your list, or delete items.
 
 ## Features
-- Save links (private: just send a link; groups: use `/save@<botname> <url>`)
+- Send a link in private or use `/save@<botname> <url>` in a group.
 - `/rnd` — send one random saved page (and remove it from your list)
 - `/list` — show saved pages (up to 20)
 - `/del` — delete by number or by exact URL
@@ -30,12 +30,13 @@ Send a link — it saves it to your personal list. Later you can get a random sa
   - `/autopush` (toggle)
 
 ## Auto-send (daily)
-- When **autopush is enabled**, the bot sends **one page per day** randomly from `12:00` until `23:59` (Asia/Almaty) and removes it from your list.
-- Current implementation checks users on a scheduler tick (currently **every 10 minute**).
+- Auto-send starts enabled after your first private message to the bot. Use `/autopush off` to pause it.
+- The scheduler checks every 10 minutes. The first reminder is eligible from noon in Asia/Almaty on a later day. After a delivery, the bot picks the next time randomly between 09:00 and 23:59.
+- The bot sends a reminder to the chat where you saved the link and removes the link after delivery. If a group becomes inaccessible, it tries your private chat. Save in a private chat to receive the reminder there.
 
 ## Run locally
 ### 1) Requirements
-- Go (1.20+ recommended)
+- Go 1.23.2 or newer and a C compiler for SQLite if building the binary. The Docker image builds with Go 1.26.
 - Telegram bot token (from BotFather)
 - Telegram bot name (from BotFather)
 - (Optional) Docker + Docker Compose
@@ -45,7 +46,7 @@ Create `.env`:
 ```env
 TG_BOT_TOKEN=your_token_here
 BOT_USERNAME=your_bot_username
-STORAGE_PATH=/absolute/path/to/storage.db
+STORAGE_PATH=./storage.db
 ```
 ### 3) Option A: Run with Go (Binary)
 - Build: ```go build -o bin/na_raslabot```
@@ -55,6 +56,33 @@ STORAGE_PATH=/absolute/path/to/storage.db
 ### 4) Option B: Run with Docker Compose
 - Build: ```docker compose up --build -d```
 - View logs: ```docker compose logs -f```
-- Stop logs View: Press **Ctrl + C**
-- Stop Container: ```docker compose down```
-- Stop and remove volumes (this will delete SQLite database inside the volume): ```docker compose down -v```
+- Stop the container and keep saved links: `docker compose down`
+
+## Deploy to a VPS
+
+GitHub Actions runs Go vet, tests, and a container smoke test on pull requests and pushes to `main`. Once you set `VPS_HOST`, a successful run on `main` deploys that commit over SSH. The VPS builds the image with Docker Compose. The bot uses outbound Telegram polling, so it needs no public HTTP port or domain.
+
+1. Install Git, Docker Engine, and the Docker Compose plugin on the VPS. As the SSH deploy user, confirm that `docker version` reaches the daemon and clone this repository.
+
+   ```sh
+   git clone https://github.com/TerZoro/narasla_bot.git ~/narasla_bot
+   cd ~/narasla_bot
+   umask 077
+   touch .env
+   chmod 600 .env
+   ${EDITOR:-vi} .env
+   ```
+
+   Set `TG_BOT_TOKEN` from BotFather and `BOT_USERNAME` without the leading `@`. Compose sets the storage path inside the container.
+
+2. Add a dedicated SSH public key to the deploy user's `~/.ssh/authorized_keys`. In GitHub, create a `production` environment and add these environment secrets.
+
+   | Secret | Value |
+   | --- | --- |
+   | `VPS_SSH_KEY` | The private half of the deploy key |
+   | `VPS_KNOWN_HOSTS` | The VPS SSH host key in `known_hosts` format. Verify the fingerprint using the VPS console. Use `[host]:port` for a non-default port. |
+
+3. Under **Settings → Secrets and variables → Actions → Variables**, set `VPS_USER` to the deploy user and `VPS_HOST` to the VPS address. Set `VPS_PORT` if SSH uses a port other than 22.
+4. Run **Bot CI/CD** from the **Actions** tab on `main`. Send the bot `/start`, a link, and `/list` in a Telegram DM to confirm the live deployment.
+
+The VPS keeps SQLite in the `na_raslabot_data` Docker volume across container rebuilds. If the old bot uses that volume on the same VPS, stop its existing container with `docker compose down` from its old checkout before switching over. Use one running poller per bot token. View logs on the VPS with `cd ~/narasla_bot && docker compose logs -f`.
