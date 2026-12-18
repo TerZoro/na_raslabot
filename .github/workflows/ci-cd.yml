@@ -41,7 +41,7 @@ jobs:
 
   deploy:
     needs: check
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.VPS_HOST != ''
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production
@@ -51,13 +51,15 @@ jobs:
     steps:
       - name: Deploy over SSH
         env:
-          VPS_HOST: ${{ vars.VPS_HOST }}
-          VPS_USER: ${{ vars.VPS_USER }}
-          VPS_PORT: ${{ vars.VPS_PORT || '22' }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
-          : "${VPS_USER:?Set the VPS_USER repository variable}"
+          : "${VPS_HOST:?Set the VPS_HOST production secret}"
+          : "${VPS_USER:?Set the VPS_USER production secret}"
           : "${VPS_SSH_KEY:?Set the VPS_SSH_KEY production secret}"
           : "${VPS_KNOWN_HOSTS:?Set the VPS_KNOWN_HOSTS production secret}"
 
@@ -67,18 +69,32 @@ jobs:
           printf '%s\n' "$VPS_SSH_KEY" > "$ssh_dir/key"
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
 
-          ssh -T -p "$VPS_PORT" -l "$VPS_USER" -i "$ssh_dir/key" \
-            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
-            -o UserKnownHostsFile="$ssh_dir/known_hosts" -- "$VPS_HOST" bash -se -- "$GITHUB_SHA" <<'REMOTE'
-          cd "$HOME/narasla_bot"
+          # Quote the path as a literal for the Bash process on the VPS.
+          if {
+            printf 'deploy_path=%q\n' "$VPS_DEPLOY_PATH"
+            cat <<'REMOTE'
+          cd -- "${deploy_path:-$HOME/narasla_bot}"
           git fetch --no-tags origin refs/heads/main
           if [ "$(git rev-parse FETCH_HEAD)" != "$1" ]; then
-            echo "This run has been superseded by a newer main commit."
-            exit 0
+            exit 42
           fi
 
           git checkout --detach "$1"
           docker compose config --quiet
           docker compose up --build --wait --wait-timeout 60
           REMOTE
+          } | ssh -T -p "$VPS_PORT" -l "$VPS_USER" -i "$ssh_dir/key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" -- "$VPS_HOST" bash -se -- "$GITHUB_SHA" >/dev/null 2>&1
+          then
+            echo "VPS deployment completed."
+          else
+            status=$?
+            if [ "$status" -eq 42 ]; then
+              echo "A newer main commit superseded this run."
+              exit 0
+            fi
+            echo "VPS deployment failed. Check SSH access and the Compose logs on the VPS." >&2
+            exit "$status"
+          fi

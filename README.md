@@ -60,13 +60,14 @@ STORAGE_PATH=./storage.db
 
 ## Deploy to a VPS
 
-GitHub Actions runs Go vet, tests, and a container smoke test on pull requests and pushes to `main`. Once you set `VPS_HOST`, a successful run on `main` deploys that commit over SSH. The VPS builds the image with Docker Compose. The bot uses outbound Telegram polling, so it needs no public HTTP port or domain.
+GitHub Actions runs Go vet, tests, and a container smoke test on pull requests and pushes to `main`. Once you set `DEPLOY_ENABLED` to `true`, a successful run on `main` deploys that commit over SSH. The VPS builds the image with Docker Compose. The bot uses outbound Telegram polling, so it needs no public HTTP port or domain.
 
 1. Install Git, Docker Engine, and the Docker Compose plugin on the VPS. As the SSH deploy user, confirm that `docker version` reaches the daemon and clone this repository.
 
    ```sh
-   git clone https://github.com/TerZoro/narasla_bot.git ~/narasla_bot
-   cd ~/narasla_bot
+   deploy_path="$HOME/narasla_bot" # Change this to your checkout directory if needed.
+   git clone https://github.com/TerZoro/narasla_bot.git "$deploy_path"
+   cd "$deploy_path"
    umask 077
    touch .env
    chmod 600 .env
@@ -75,14 +76,18 @@ GitHub Actions runs Go vet, tests, and a container smoke test on pull requests a
 
    Set `TG_BOT_TOKEN` from BotFather and `BOT_USERNAME` without the leading `@`. Compose sets the storage path inside the container.
 
-2. Add a dedicated SSH public key to the deploy user's `~/.ssh/authorized_keys`. In GitHub, create a `production` environment and add these environment secrets.
+2. Add a dedicated SSH public key to the deploy user's `~/.ssh/authorized_keys`. Under **Settings → Environments**, create `production` and allow deployments from the `main` branch only. Add these secrets to that environment.
 
    | Secret | Value |
    | --- | --- |
+   | `VPS_HOST` | The VPS hostname or IP address |
+   | `VPS_USER` | The VPS SSH login |
+   | `VPS_PORT` | The SSH port if it differs from 22 |
+   | `VPS_DEPLOY_PATH` | The absolute path to the checkout. Leave unset for `~/narasla_bot` under the deploy user's home. |
    | `VPS_SSH_KEY` | The private half of the deploy key |
    | `VPS_KNOWN_HOSTS` | The VPS SSH host key in `known_hosts` format. Verify the fingerprint using the VPS console. Use `[host]:port` for a non-default port. |
 
-3. Under **Settings → Secrets and variables → Actions → Variables**, set `VPS_USER` to the deploy user and `VPS_HOST` to the VPS address. Set `VPS_PORT` if SSH uses a port other than 22.
+3. Under **Settings → Secrets and variables → Actions → Variables**, set `DEPLOY_ENABLED` to `true`.
 4. Run **Bot CI/CD** from the **Actions** tab on `main`. Send the bot `/start`, a link, and `/list` in a Telegram DM to confirm the live deployment.
 
-The VPS keeps SQLite in the `na_raslabot_data` Docker volume across container rebuilds. If the old bot uses that volume on the same VPS, stop its existing container with `docker compose down` from its old checkout before switching over. Use one running poller per bot token. View logs on the VPS with `cd ~/narasla_bot && docker compose logs -f`.
+The VPS keeps SQLite in the `na_raslabot_data` Docker volume across container rebuilds. If the old bot uses that volume on the same VPS, stop its existing container with `docker compose down` from its old checkout before switching over. Use one running poller per bot token. Run `docker compose logs -f` from the VPS checkout to view the bot's logs.
